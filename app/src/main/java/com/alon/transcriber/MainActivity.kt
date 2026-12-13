@@ -11,13 +11,21 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.animation.core.*
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.*
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -29,39 +37,33 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.ExperimentalTextApi
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.Font
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
-import kotlin.math.PI
-import kotlin.math.abs
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
-import kotlin.math.sin
-import kotlin.random.Random
 
 /** Multi-file picker that opens straight in WhatsApp's voice-notes folder. */
 class PickVoiceNotes : ActivityResultContracts.OpenMultipleDocuments() {
@@ -122,164 +124,168 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/* ---------- theme: "Bubble" ---------- */
-
-@OptIn(ExperimentalTextApi::class)
-private fun rubik(weight: Int) = Font(
-    R.font.rubik, FontWeight(weight),
-    variationSettings = FontVariation.Settings(FontVariation.weight(weight))
-)
-
-private val Rubik = FontFamily(rubik(400), rubik(500), rubik(600), rubik(700))
-
-private fun rubikTypography(): Typography {
-    val b = Typography()
-    fun TextStyle.r() = copy(fontFamily = Rubik)
-    return Typography(
-        b.displayLarge.r(), b.displayMedium.r(), b.displaySmall.r(),
-        b.headlineLarge.r(), b.headlineMedium.r(), b.headlineSmall.r(),
-        b.titleLarge.r(), b.titleMedium.r(), b.titleSmall.r(),
-        b.bodyLarge.r(), b.bodyMedium.r(), b.bodySmall.r(),
-        b.labelLarge.r(), b.labelMedium.r(), b.labelSmall.r(),
-    )
-}
-
-private val LightColors = lightColorScheme(
-    primary = Color(0xFF0F766E), onPrimary = Color.White,
-    primaryContainer = Color(0xFFCCEDE8), onPrimaryContainer = Color(0xFF0B2B28),
-    secondary = Color(0xFF0F766E),
-    background = Color(0xFFF3FAF8), onBackground = Color(0xFF0B2B28),
-    surface = Color.White, onSurface = Color(0xFF0B2B28),
-    surfaceVariant = Color(0xFFE3F2EF), onSurfaceVariant = Color(0xFF4B6461),
-)
-private val DarkColors = darkColorScheme(
-    primary = Color(0xFF2DD4BF), onPrimary = Color(0xFF042F2E),
-    primaryContainer = Color(0xFF134E4A), onPrimaryContainer = Color(0xFFCCEDE8),
-    secondary = Color(0xFF2DD4BF),
-    background = Color(0xFF0B1514), onBackground = Color(0xFFE2F2EF),
-    surface = Color(0xFF15211F), onSurface = Color(0xFFE2F2EF),
-    surfaceVariant = Color(0xFF1C2D2B), onSurfaceVariant = Color(0xFFA7BDB9),
-)
-
-@Composable
-fun AppTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors,
-        typography = rubikTypography()
-    ) {
-        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl, content = content)
-    }
-}
-
 /* ---------- screens ---------- */
 
-@OptIn(ExperimentalMaterial3Api::class)
+private enum class Screen { Settings, Idle, Results }
+
 @Composable
 fun AppScreen(vm: MainViewModel, onPick: () -> Unit) {
     var apiKey by remember { mutableStateOf(vm.prefs.activeKey) }
     var showSettings by remember { mutableStateOf(apiKey.isBlank()) }
-    val snackbar = remember { SnackbarHostState() }
+    val screen = when {
+        showSettings -> Screen.Settings
+        vm.items.isEmpty() -> Screen.Idle
+        else -> Screen.Results
+    }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        snackbarHost = { SnackbarHost(snackbar) },
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        "מתמלל", fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                },
-                actions = {
-                    if (vm.items.isNotEmpty() && !showSettings) {
-                        IconButton(onClick = onPick) {
-                            Icon(Icons.Outlined.LibraryMusic, contentDescription = "הוספה מתיקיית ההודעות הקוליות")
-                        }
-                        IconButton(onClick = { vm.clear() }) {
-                            Icon(Icons.Outlined.DeleteSweep, contentDescription = "ניקוי")
-                        }
-                    }
-                    if (apiKey.isNotBlank()) {
-                        IconButton(onClick = { showSettings = !showSettings }) {
-                            Icon(
-                                if (showSettings) Icons.Outlined.Close else Icons.Outlined.Settings,
-                                contentDescription = "הגדרות"
-                            )
-                        }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    actionIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+    Box(Modifier.fillMaxSize()) {
+        AuroraBackground()
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                TopBar(
+                    showListActions = vm.items.isNotEmpty() && !showSettings,
+                    showSettingsToggle = apiKey.isNotBlank(),
+                    settingsOpen = showSettings,
+                    onPick = onPick,
+                    onClear = { vm.clear() },
+                    onToggleSettings = { showSettings = !showSettings }
                 )
-            )
-        }
-    ) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize()) {
-            if (vm.update != null && !showSettings) UpdateBanner(vm)
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                when {
-                    showSettings -> SettingsScreen(vm.prefs) { saved ->
-                        apiKey = saved
-                        showSettings = false
-                        // Retry anything that failed, e.g. because the key was missing or wrong
-                        vm.items.filter { it.state is ItemState.Failed }.forEach { vm.retry(it.id) }
+            }
+        ) { pad ->
+            Column(Modifier.padding(pad).fillMaxSize()) {
+                AnimatedVisibility(
+                    visible = vm.update != null && !showSettings,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) { UpdateBanner(vm) }
+                AnimatedContent(
+                    targetState = screen,
+                    transitionSpec = {
+                        (fadeIn(tween(380)) + slideInVertically(tween(420, easing = FastOutSlowInEasing)) { it / 14 })
+                            .togetherWith(fadeOut(tween(180)))
+                    },
+                    label = "screen",
+                    modifier = Modifier.weight(1f).fillMaxWidth()
+                ) { s ->
+                    when (s) {
+                        Screen.Settings -> SettingsScreen(vm.prefs) { saved ->
+                            apiKey = saved
+                            showSettings = false
+                            // Retry anything that failed, e.g. because the key was missing or wrong
+                            vm.items.filter { it.state is ItemState.Failed }.forEach { vm.retry(it.id) }
+                        }
+                        Screen.Idle -> IdleScreen(onPick)
+                        Screen.Results -> ResultsList(vm)
                     }
-                    vm.items.isEmpty() -> IdleScreen(onPick)
-                    else -> ResultsList(vm, snackbar)
                 }
             }
         }
     }
+}
+
+@OptIn(ExperimentalTextApi::class)
+@Composable
+private fun TopBar(
+    showListActions: Boolean,
+    showSettingsToggle: Boolean,
+    settingsOpen: Boolean,
+    onPick: () -> Unit,
+    onClear: () -> Unit,
+    onToggleSettings: () -> Unit
+) {
+    Row(
+        Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 8.dp, top = 10.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        GradientBadge(Icons.Rounded.GraphicEq, size = 40.dp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                "מתמלל",
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    brush = androidx.compose.ui.graphics.Brush.linearGradient(BrandColors),
+                    fontWeight = FontWeight.Bold
+                )
+            )
+            Text(
+                "הודעות קוליות לטקסט",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        AnimatedVisibility(visible = showListActions, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
+            Row {
+                BarIcon(Icons.Outlined.LibraryMusic, "הוספה מתיקיית ההודעות הקוליות", onPick)
+                BarIcon(Icons.Outlined.DeleteSweep, "ניקוי", onClear)
+            }
+        }
+        if (showSettingsToggle) {
+            AnimatedContent(
+                settingsOpen,
+                transitionSpec = { (fadeIn() + scaleIn(initialScale = 0.6f)).togetherWith(fadeOut() + scaleOut()) },
+                label = "settingsIcon"
+            ) { open ->
+                BarIcon(if (open) Icons.Outlined.Close else Icons.Outlined.Settings, "הגדרות", onToggleSettings)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BarIcon(icon: ImageVector, description: String, onClick: () -> Unit) {
+    IconButton(
+        onClick = onClick,
+        colors = IconButtonDefaults.iconButtonColors(
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+        ),
+        modifier = Modifier.padding(horizontal = 3.dp)
+    ) { Icon(icon, contentDescription = description) }
 }
 
 @Composable
 fun UpdateBanner(vm: MainViewModel) {
     val context = LocalContext.current
     var needsPermission by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(22.dp)
 
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-        shape = RoundedCornerShape(18.dp),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)
+    Box(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+            .clip(shape).background(BrandGradient)
     ) {
-        Column(Modifier.padding(14.dp)) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Outlined.SystemUpdate, contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                )
+                Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = Color.White)
                 Spacer(Modifier.width(10.dp))
                 Text(
                     "גרסה חדשה זמינה",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.weight(1f)
+                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                    color = Color.White, modifier = Modifier.weight(1f)
                 )
                 if (vm.updating) {
-                    CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
+                    CircularProgressIndicator(Modifier.size(24.dp), color = Color.White, strokeWidth = 3.dp)
                 } else {
-                    Button(onClick = {
-                        needsPermission = !vm.installUpdate()
-                        if (needsPermission) Updater.openInstallPermissionSettings(context)
-                    }) { Text("עדכון") }
+                    Button(
+                        onClick = {
+                            needsPermission = !vm.installUpdate()
+                            if (needsPermission) Updater.openInstallPermissionSettings(context)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF0F766E))
+                    ) { Text("עדכון", fontWeight = FontWeight.SemiBold) }
                 }
             }
             val note = vm.updateError
                 ?: if (needsPermission) "בפעם הראשונה בלבד: הפעל \"אפשר ממקור זה\", חזור ולחץ שוב עדכון" else null
             if (note != null) {
                 Spacer(Modifier.height(8.dp))
-                Text(
-                    note, style = MaterialTheme.typography.bodyMedium,
-                    color = if (vm.updateError != null) MaterialTheme.colorScheme.error
-                            else MaterialTheme.colorScheme.onPrimaryContainer
-                )
+                Text(note, style = MaterialTheme.typography.bodyMedium, color = Color.White)
             }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(prefs: Prefs, onSaved: (String) -> Unit) {
     var engine by remember { mutableStateOf(prefs.engine) }
@@ -293,109 +299,199 @@ fun SettingsScreen(prefs: Prefs, onSaved: (String) -> Unit) {
 
     Column(
         Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Text("הגדרות", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-
-        Text("מנוע תמלול", style = MaterialTheme.typography.titleMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = isGemini, onClick = { engine = Prefs.ENGINE_GEMINI },
-                label = { Text("Gemini (מומלץ)") })
-            FilterChip(selected = !isGemini, onClick = { engine = Prefs.ENGINE_GROQ },
-                label = { Text("Groq") })
-        }
-        Text(
-            if (isGemini) "של גוגל, חינמי. צריך מפתח מ-Google AI Studio פעם אחת."
-            else "Whisper דרך Groq, חינמי ומהיר, פחות מדויק בעברית.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        OutlinedTextField(
-            value = key,
-            onValueChange = { if (isGemini) geminiKey = it.trim() else groqKey = it.trim() },
-            label = { Text(if (isGemini) "מפתח Gemini API" else "מפתח Groq API") },
-            placeholder = { Text(if (isGemini) "AIza..." else "gsk_...") },
-            singleLine = true,
-            shape = RoundedCornerShape(14.dp),
-            visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
-            trailingIcon = {
-                IconButton(onClick = { visible = !visible }) {
-                    Icon(
-                        if (visible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                        contentDescription = if (visible) "הסתר מפתח" else "הצג מפתח"
+        Appear {
+            GlassCard {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    SectionTitle(Icons.Outlined.Tune, "מנוע תמלול")
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OptionCard(
+                            selected = isGemini, title = "Gemini", badge = "מומלץ",
+                            subtitle = "של גוגל, חינמי, מעולה בעברית",
+                            icon = Icons.Outlined.AutoAwesome,
+                            onClick = { engine = Prefs.ENGINE_GEMINI },
+                            modifier = Modifier.weight(1f)
+                        )
+                        OptionCard(
+                            selected = !isGemini, title = "Groq", badge = null,
+                            subtitle = "Whisper, מהיר מאוד",
+                            icon = Icons.Outlined.Bolt,
+                            onClick = { engine = Prefs.ENGINE_GROQ },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    OutlinedTextField(
+                        value = key,
+                        onValueChange = { if (isGemini) geminiKey = it.trim() else groqKey = it.trim() },
+                        label = { Text(if (isGemini) "מפתח Gemini API" else "מפתח Groq API") },
+                        placeholder = { Text(if (isGemini) "AIza..." else "gsk_...") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        leadingIcon = { Icon(Icons.Outlined.Key, contentDescription = null) },
+                        visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { visible = !visible }) {
+                                Icon(
+                                    if (visible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                    contentDescription = if (visible) "הסתר מפתח" else "הצג מפתח"
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
                     )
+                    TextButton(onClick = {
+                        uri.openUri(if (isGemini) "https://aistudio.google.com/apikey" else "https://console.groq.com/keys")
+                    }) {
+                        Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isGemini) "קבלת מפתח חינמי ב-Google AI Studio" else "קבלת מפתח חינמי באתר Groq")
+                    }
                 }
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-        TextButton(onClick = {
-            uri.openUri(if (isGemini) "https://aistudio.google.com/apikey" else "https://console.groq.com/keys")
-        }) {
-            Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(if (isGemini) "קבלת מפתח ב-Google AI Studio" else "קבלת מפתח באתר Groq")
+            }
         }
 
-        Text("שפת ההודעות", style = MaterialTheme.typography.titleMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = lang == "he", onClick = { lang = "he" }, label = { Text("עברית") })
-            FilterChip(selected = lang == "", onClick = { lang = "" }, label = { Text("זיהוי אוטומטי") })
+        Appear(delayMs = 90) {
+            GlassCard {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    SectionTitle(Icons.Outlined.Translate, "שפת ההודעות")
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        SegmentedButton(
+                            selected = lang == "he", onClick = { lang = "he" },
+                            shape = SegmentedButtonDefaults.itemShape(0, 2)
+                        ) { Text("עברית") }
+                        SegmentedButton(
+                            selected = lang == "", onClick = { lang = "" },
+                            shape = SegmentedButtonDefaults.itemShape(1, 2)
+                        ) { Text("זיהוי אוטומטי") }
+                    }
+                }
+            }
         }
 
+        Appear(delayMs = 180) {
+            GradientButton(
+                onClick = {
+                    prefs.geminiKey = geminiKey; prefs.groqKey = groqKey
+                    prefs.engine = engine; prefs.language = lang
+                    onSaved(key)
+                },
+                enabled = key.isNotBlank(),
+                modifier = Modifier.fillMaxWidth().height(58.dp)
+            ) {
+                Icon(Icons.Outlined.Done, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("שמירה", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            }
+        }
         Spacer(Modifier.height(8.dp))
-        Button(
-            onClick = {
-                prefs.geminiKey = geminiKey; prefs.groqKey = groqKey
-                prefs.engine = engine; prefs.language = lang
-                onSaved(key)
-            },
-            enabled = key.isNotBlank(),
-            modifier = Modifier.fillMaxWidth().height(56.dp),
-            shape = RoundedCornerShape(18.dp)
-        ) { Text("שמירה", style = MaterialTheme.typography.titleMedium) }
-        Spacer(Modifier.height(8.dp))
+    }
+}
+
+@Composable
+private fun SectionTitle(icon: ImageVector, text: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun OptionCard(
+    selected: Boolean, title: String, badge: String?, subtitle: String, icon: ImageVector,
+    onClick: () -> Unit, modifier: Modifier = Modifier
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val border by animateColorAsState(
+        if (selected) primary else MaterialTheme.colorScheme.outlineVariant, label = "border"
+    )
+    val bg by animateColorAsState(
+        if (selected) primary.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
+        label = "bg"
+    )
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(20.dp),
+        color = bg,
+        border = BorderStroke(if (selected) 2.dp else 1.dp, border),
+        modifier = modifier
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (selected) GradientBadge(icon, size = 32.dp)
+                else Box(
+                    Modifier.size(32.dp).background(MaterialTheme.colorScheme.surfaceVariant, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                }
+                Spacer(Modifier.weight(1f))
+                AnimatedVisibility(selected, enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
+                    Icon(Icons.Rounded.CheckCircle, contentDescription = "נבחר", tint = primary)
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                if (badge != null) {
+                    Spacer(Modifier.width(6.dp))
+                    MetaChip(badge)
+                }
+            }
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 
 @Composable
 fun IdleScreen(onPick: () -> Unit) {
     Column(
-        Modifier.fillMaxSize().padding(24.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Waveform(animated = false, modifier = Modifier.height(72.dp))
-        Spacer(Modifier.height(24.dp))
-        Text(
-            "שתפו הודעה קולית מוואטסאפ",
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center
-        )
-        Spacer(Modifier.height(20.dp))
-        Bubble {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Step(1, "בצ'אט, לחיצה ארוכה על ההודעה הקולית")
-                Step(2, "תפריט ⋮ ואז שיתוף")
-                Step(3, "בוחרים באפליקציה \"מתמלל\"")
+        Appear { HeroOrb(Icons.Rounded.Mic) }
+        Appear(delayMs = 80) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    "שתפו הודעה קולית מוואטסאפ",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold, textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "והטקסט יופיע כאן תוך שניות",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center
+                )
             }
         }
-        Spacer(Modifier.height(24.dp))
-        Text(
-            "או כמה הודעות בבת אחת:",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(Modifier.height(10.dp))
-        OutlinedButton(
-            onClick = onPick,
-            shape = RoundedCornerShape(18.dp),
-            border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary),
-            modifier = Modifier.fillMaxWidth().height(56.dp)
-        ) {
-            Icon(Icons.Outlined.LibraryMusic, contentDescription = null, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("בחירה מתיקיית ההודעות הקוליות", fontSize = 16.sp, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.height(22.dp))
+        Appear(delayMs = 160) {
+            GlassCard {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Step(1, "בצ'אט, לחיצה ארוכה על ההודעה הקולית")
+                    Step(2, "תפריט ⋮ ואז שיתוף")
+                    Step(3, "בוחרים באפליקציה \"מתמלל\"")
+                }
+            }
+        }
+        Spacer(Modifier.height(22.dp))
+        Appear(delayMs = 240) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    "או כמה הודעות בבת אחת:",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(10.dp))
+                GradientButton(onClick = onPick, modifier = Modifier.fillMaxWidth().height(58.dp)) {
+                    Icon(Icons.Outlined.LibraryMusic, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("בחירה מתיקיית ההודעות הקוליות", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
         }
     }
 }
@@ -403,61 +499,14 @@ fun IdleScreen(onPick: () -> Unit) {
 @Composable
 private fun Step(n: Int, text: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.primaryContainer,
-            modifier = Modifier.size(30.dp)
+        Box(
+            Modifier.size(32.dp).background(BrandGradient, CircleShape),
+            contentAlignment = Alignment.Center
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Text(
-                    "$n", color = MaterialTheme.colorScheme.primary,
-                    style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold
-                )
-            }
+            Text("$n", color = Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
         }
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(14.dp))
         Text(text, style = MaterialTheme.typography.bodyLarge)
-    }
-}
-
-/** Chat bubble: rounded with one tight corner as the "tail" (bottom-right in RTL). */
-@Composable
-fun Bubble(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    val shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomEnd = 24.dp, bottomStart = 6.dp)
-    Surface(
-        shape = shape,
-        color = MaterialTheme.colorScheme.surface,
-        modifier = modifier
-            .fillMaxWidth()
-            .shadow(14.dp, shape, ambientColor = Color(0x330F766E), spotColor = Color(0x330F766E))
-    ) {
-        Box(Modifier.padding(start = 22.dp, end = 22.dp, top = 22.dp, bottom = 18.dp)) { content() }
-    }
-}
-
-/** Animated voice-wave bars shown while transcribing. */
-@Composable
-fun Waveform(animated: Boolean, modifier: Modifier = Modifier) {
-    val color = MaterialTheme.colorScheme.primary
-    val heights = remember { List(18) { 0.3f + Random.nextFloat() * 0.7f } }
-    val phase = if (animated) {
-        rememberInfiniteTransition(label = "wave").animateFloat(
-            0f, 1f, infiniteRepeatable(tween(1000, easing = LinearEasing)), label = "phase"
-        ).value
-    } else 0.25f
-    Canvas(modifier.width((18 * 11).dp)) {
-        val barW = 6.dp.toPx()
-        val gap = (size.width - barW * heights.size) / (heights.size - 1)
-        heights.forEachIndexed { i, h ->
-            val k = if (animated) 0.35f + 0.65f * abs(sin(2 * PI * (phase + i * 0.07)).toFloat()) else 1f
-            val barH = size.height * h * k
-            drawRoundRect(
-                color = color,
-                topLeft = Offset(i * (barW + gap), (size.height - barH) / 2),
-                size = Size(barW, barH),
-                cornerRadius = CornerRadius(barW / 2)
-            )
-        }
     }
 }
 
@@ -476,11 +525,61 @@ private fun languageName(code: String?): String? = when (code?.lowercase()?.take
     else -> null
 }
 
+/** Copies text with a haptic tick; the button's icon morphs into a check for a moment. */
 @Composable
-fun ResultsList(vm: MainViewModel, snackbar: SnackbarHostState) {
+private fun CopyButton(text: String, label: String, enabled: Boolean = true, modifier: Modifier = Modifier) {
     val clipboard = LocalClipboardManager.current
+    val haptic = LocalHapticFeedback.current
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copied) { if (copied) { delay(1600); copied = false } }
+    GradientButton(
+        onClick = {
+            clipboard.setText(AnnotatedString(text))
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            copied = true
+        },
+        enabled = enabled,
+        modifier = modifier
+    ) {
+        AnimatedContent(
+            copied,
+            transitionSpec = { (scaleIn(initialScale = 0.7f) + fadeIn()).togetherWith(scaleOut(targetScale = 0.7f) + fadeOut()) },
+            label = "copy"
+        ) { done ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    if (done) Icons.Rounded.Check else Icons.Outlined.ContentCopy,
+                    contentDescription = null, modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(if (done) "הועתק!" else label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShareButton(text: String, label: String, chooserTitle: String, enabled: Boolean = true, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    SoftButton(
+        onClick = {
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, text)
+            }
+            context.startActivity(Intent.createChooser(send, chooserTitle))
+        },
+        enabled = enabled,
+        modifier = modifier
+    ) {
+        Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+fun ResultsList(vm: MainViewModel) {
     val single = vm.items.size == 1
     val listState = rememberLazyListState()
     // Newly shared notes are appended at the end — bring them into view
@@ -489,184 +588,166 @@ fun ResultsList(vm: MainViewModel, snackbar: SnackbarHostState) {
     }
 
     Column(Modifier.fillMaxSize()) {
-    LazyColumn(
-        Modifier.weight(1f).fillMaxWidth(),
-        state = listState,
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = if (single) Arrangement.Center else Arrangement.spacedBy(28.dp)
-    ) {
-        items(vm.items, key = { it.id }) { item ->
-            when (val s = item.state) {
-                ItemState.Loading -> Column(
-                    Modifier.fillMaxWidth().padding(vertical = 40.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Waveform(animated = true, modifier = Modifier.height(72.dp))
-                    Spacer(Modifier.height(16.dp))
-                    Text(
-                        "מתמלל את ההודעה…",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                is ItemState.Failed -> Bubble {
-                    Column {
-                        Row(verticalAlignment = Alignment.Top) {
-                            Icon(
-                                Icons.Outlined.ErrorOutline, contentDescription = "שגיאה",
-                                tint = MaterialTheme.colorScheme.error
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                s.message, style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.error
-                            )
-                        }
-                        Spacer(Modifier.height(14.dp))
-                        OutlinedButton(
-                            onClick = { vm.retry(item.id) },
-                            shape = RoundedCornerShape(18.dp),
-                            border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-                        ) {
-                            Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("נסה שוב")
-                        }
-                    }
-                }
-
-                is ItemState.Done -> {
-                    var shown by remember(item.id) { mutableStateOf(false) }
-                    LaunchedEffect(item.id) { shown = true }
-                    AnimatedVisibility(
-                        visible = shown,
-                        enter = fadeIn(tween(450)) + slideInVertically(tween(450)) { it / 8 }
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                            Bubble {
-                                Column {
-                                    SelectionContainer {
-                                        Text(
-                                            s.result.text,
-                                            style = MaterialTheme.typography.bodyLarge.copy(
-                                                fontSize = 19.sp,
-                                                lineHeight = 33.sp,
-                                                textDirection = TextDirection.Content
-                                            )
-                                        )
-                                    }
-                                    val meta = listOfNotNull(
-                                        item.label,
-                                        s.result.durationSec?.let { "הודעה קולית · ${formatDuration(it)}" },
-                                        languageName(s.result.language)
-                                    )
-                                    if (meta.isNotEmpty()) {
-                                        Spacer(Modifier.height(12.dp))
-                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                            meta.forEach {
-                                                Text(
-                                                    it, style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Button(
-                                    onClick = {
-                                        clipboard.setText(AnnotatedString(s.result.text))
-                                        scope.launch { snackbar.showSnackbar("הטקסט הועתק") }
-                                    },
-                                    shape = RoundedCornerShape(18.dp),
-                                    modifier = Modifier.weight(1f).height(56.dp)
-                                ) {
-                                    Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(20.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("העתקה", fontSize = 17.sp, fontWeight = FontWeight.Medium)
-                                }
-                                OutlinedButton(
-                                    onClick = {
-                                        val send = Intent(Intent.ACTION_SEND).apply {
-                                            type = "text/plain"
-                                            putExtra(Intent.EXTRA_TEXT, s.result.text)
-                                        }
-                                        context.startActivity(Intent.createChooser(send, "שיתוף התמלול"))
-                                    },
-                                    shape = RoundedCornerShape(18.dp),
-                                    border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary),
-                                    modifier = Modifier.weight(1f).height(56.dp)
-                                ) {
-                                    Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(20.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("שיתוף", fontSize = 17.sp, fontWeight = FontWeight.Medium)
-                                }
-                            }
+        LazyColumn(
+            Modifier.weight(1f).fillMaxWidth(),
+            state = listState,
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = if (single) Arrangement.Center else Arrangement.spacedBy(22.dp)
+        ) {
+            items(vm.items, key = { it.id }) { item ->
+                Appear {
+                    AnimatedContent(
+                        targetState = item.state,
+                        contentKey = { it::class },
+                        transitionSpec = {
+                            (fadeIn(tween(420)) + scaleIn(tween(420), initialScale = 0.97f))
+                                .togetherWith(fadeOut(tween(160)))
+                                .using(SizeTransform(clip = false))
+                        },
+                        label = "item"
+                    ) { s ->
+                        when (s) {
+                            ItemState.Loading -> LoadingBubble(item.label)
+                            is ItemState.Failed -> FailedBubble(s.message) { vm.retry(item.id) }
+                            is ItemState.Done -> DoneItem(item, s.result, showActions = true)
                         }
                     }
                 }
             }
         }
-    }
 
-    if (!single) AllMessagesBar(vm, snackbar)
+        if (!single) AllMessagesBar(vm)
     }
 }
 
-/** Bottom bar shown when several voice notes were shared: copy/share all of them as one text. */
 @Composable
-fun AllMessagesBar(vm: MainViewModel, snackbar: SnackbarHostState) {
-    val clipboard = LocalClipboardManager.current
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+private fun BubbleHeader(title: String, trailing: @Composable () -> Unit = {}) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        GradientBadge(Icons.Rounded.Mic, size = 30.dp)
+        Spacer(Modifier.width(10.dp))
+        Text(
+            title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f)
+        )
+        trailing()
+    }
+}
+
+@Composable
+private fun LoadingBubble(label: String?) {
+    val sweep = rememberInfiniteTransition(label = "shimmer").animateFloat(
+        -0.2f, 1.6f, infiniteRepeatable(tween(1300, easing = LinearEasing)), label = "sweep"
+    )
+    Bubble {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            BubbleHeader("מתמלל…") {
+                Waveform(active = true, modifier = Modifier.height(26.dp), bars = 9, barWidth = 4.dp, spacing = 3.dp)
+            }
+            ShimmerLine(1f, sweep)
+            ShimmerLine(0.92f, sweep)
+            ShimmerLine(0.6f, sweep)
+            if (label != null) MetaChip(label, Icons.Outlined.CalendarToday)
+        }
+    }
+}
+
+@Composable
+private fun FailedBubble(message: String, onRetry: () -> Unit) {
+    Bubble(color = MaterialTheme.colorScheme.errorContainer) {
+        Column {
+            Row(verticalAlignment = Alignment.Top) {
+                Icon(Icons.Outlined.ErrorOutline, contentDescription = "שגיאה", tint = MaterialTheme.colorScheme.error)
+                Spacer(Modifier.width(10.dp))
+                Text(message, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onErrorContainer)
+            }
+            Spacer(Modifier.height(14.dp))
+            SoftButton(onClick = onRetry) {
+                Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("נסה שוב")
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DoneItem(item: Item, result: Transcript, showActions: Boolean) {
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Bubble {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                BubbleHeader("הודעה קולית") {
+                    result.durationSec?.let { MetaChip(formatDuration(it), Icons.Outlined.Schedule) }
+                }
+                SelectionContainer {
+                    Text(
+                        result.text,
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontSize = 19.sp,
+                            lineHeight = 32.sp,
+                            textDirection = TextDirection.Content
+                        )
+                    )
+                }
+                val date = item.label
+                val lang = languageName(result.language)
+                if (date != null || lang != null) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        date?.let { MetaChip(it, Icons.Outlined.CalendarToday) }
+                        lang?.let { MetaChip(it, Icons.Outlined.Translate) }
+                    }
+                }
+            }
+        }
+        if (showActions) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                CopyButton(result.text, "העתקה", modifier = Modifier.weight(1f).height(54.dp))
+                ShareButton(result.text, "שיתוף", "שיתוף התמלול", modifier = Modifier.weight(1f).height(54.dp))
+            }
+        }
+    }
+}
+
+/** Floating panel shown when several voice notes were shared: progress + copy/share all as one text. */
+@Composable
+fun AllMessagesBar(vm: MainViewModel) {
     val texts = vm.items.mapNotNull { (it.state as? ItemState.Done)?.result?.text }
     val pending = vm.items.count { it.state is ItemState.Loading }
+    val total = vm.items.size
     val all = texts.joinToString("\n\n")
+    val progress by animateFloatAsState(
+        if (total == 0) 0f else (total - pending).toFloat() / total,
+        tween(600, easing = FastOutSlowInEasing), label = "progress"
+    )
 
-    Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 12.dp) {
+    GlassCard(
+        modifier = Modifier.navigationBarsPadding().padding(start = 12.dp, end = 12.dp, bottom = 10.dp, top = 4.dp)
+    ) {
         Column(
-            Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp),
+            Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(
-                if (pending > 0) "מתמלל עוד $pending מתוך ${vm.items.size}…"
-                else "${texts.size} הודעות · אפשר לשתף עוד מוואטסאפ והן יתווספו",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                MetaChip("$total הודעות", Icons.Outlined.Forum)
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    if (pending > 0) "מתמלל עוד $pending…" else "אפשר לשתף עוד מוואטסאפ",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            AnimatedVisibility(pending > 0, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
+                    strokeCap = androidx.compose.ui.graphics.StrokeCap.Round
+                )
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(
-                    onClick = {
-                        clipboard.setText(AnnotatedString(all))
-                        scope.launch { snackbar.showSnackbar("${texts.size} ההודעות הועתקו") }
-                    },
-                    enabled = pending == 0 && texts.isNotEmpty(),
-                    shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier.weight(1f).height(56.dp)
-                ) {
-                    Icon(Icons.Outlined.CopyAll, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("העתקת הכול", fontSize = 17.sp, fontWeight = FontWeight.Medium)
-                }
-                OutlinedButton(
-                    onClick = {
-                        val send = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, all)
-                        }
-                        context.startActivity(Intent.createChooser(send, "שיתוף כל התמלולים"))
-                    },
-                    enabled = pending == 0 && texts.isNotEmpty(),
-                    shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary),
-                    modifier = Modifier.weight(1f).height(56.dp)
-                ) {
-                    Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("שיתוף הכול", fontSize = 17.sp, fontWeight = FontWeight.Medium)
-                }
+                CopyButton(all, "העתקת הכול", enabled = pending == 0 && texts.isNotEmpty(), modifier = Modifier.weight(1f).height(54.dp))
+                ShareButton(all, "שיתוף הכול", "שיתוף כל התמלולים", enabled = pending == 0 && texts.isNotEmpty(), modifier = Modifier.weight(1f).height(54.dp))
             }
         }
     }
